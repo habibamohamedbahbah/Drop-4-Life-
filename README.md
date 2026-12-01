@@ -1,236 +1,167 @@
-# Faseelaty — فصيلتي
+# Drop 4 Life (BloodLink)
 
-**Smart blood donation and healthcare coordination platform**
-*One Drop Can Save a Life.*
+**An AI-assisted blood bank management and predictive supply chain platform.**
+One system that follows blood from the donor to the patient, predicts demand, and proposes where each unit should go, with a person approving every decision.
 
-> **Status:** Graduation Project 1 (Computer Science, Nile University). Requirements, workflow, modules and system architecture are defined, and the **PostgreSQL database schema is built and tested** with demo data (5,000 donors across 60 institutions). The academic prototype is in progress. Faseelaty is **not** intended for real emergency cases.
+> **Status:** research proposal and prototype. The system design, the six modules, the integrated synthetic dataset and the UI designs are done. The working software is not built yet. Drop 4 Life is **not** a medical device and is **not** meant for real clinical use.
 
 ---
 
 ## Overview
 
-Faseelaty connects **voluntary blood donors** with **blood banks and hospitals**.
-Institutions publish their blood needs (blood group, units, urgency and date). Donors see the needs that match their blood group, offer to donate, and complete the donation at the institution.
+Most blood bank software records what happened: donations, stock, orders. It rarely predicts what will happen next. Drop 4 Life adds that layer.
 
-Faseelaty does **not** collect, store, test or dispense blood. Medical screening, collection and storage are done only inside the institution by qualified staff.
+- It **forecasts demand** per hospital, blood group and component, with an uncertainty range instead of a single number.
+- It **proposes allocations** with an optimiser, using compatibility, expiry, distance and urgency. A coordinator approves or rejects each proposal.
+- It **keeps donors coming back** by ranking who to contact, only with consent, and only in the blood groups expected to run short.
+- It **watches the cold chain** during transport and flags abnormal temperature patterns.
+- It **records every recommendation and every human decision** in an audit log.
 
-## The problem
+## The six modules
 
-- Blood banks and hospitals struggle to reach donors with the right blood group in time.
-- Donors don't have clear, verified information about where and when blood is needed.
-- Requests are spread across campaigns, phone calls and social media posts that are hard to verify and follow up.
-- Donors fill in the same information at registration and again at check-in.
-- Fake accounts, no-shows and unauthorised access to medical information are real risks.
+| Module | What it does | Main method |
+|---|---|---|
+| **Donor Management** | Eligibility rules and a ranked contact list per centre | Rules engine plus a return model (predicts a repeat donation within 90 days of becoming eligible) |
+| **Inventory** | Unit lifecycle, FEFO issuing, expiry alerts | Event log and stock rules |
+| **Demand Forecasting** | P10, P50 and P90 forecasts per hospital, group and component | Seasonal naive, Croston and gradient boosting baselines for sparse demand |
+| **Allocation** | Proposes which unit goes to which request | Optimisation (MILP) against FIFO, FEFO, nearest-centre and manual baselines |
+| **Tracking and Cold Chain** | Follows each unit and shipment, detects temperature faults | Threshold baseline, then EWMA and Isolation Forest |
+| **Analytics** | KPIs, role dashboards, decision log | Read-only views over all other modules |
 
-**Some numbers (Egypt):**
+Demand Forecasting feeds Donor Management, Inventory and Allocation. Analytics reads everything and never writes operational data.
 
-| | |
-|---|---|
-| Annual donations | slightly below **1 million units**, while needs exceed **1.6 million units** a year [[10]](#references) |
-| Donor participation | around **1%** of the population [[14]](#references) |
-| Willingness to donate | **15,000+** people registered in **12 hours** in a June 2026 national campaign (Guinness World Record) [[16]](#references) |
-
-Many people are willing to donate when they are reached easily. What's missing is a simple, verified channel between them and the institutions.
-
-## Project goals
-
-- Connect blood donors with healthcare institutions.
-- Improve the organization of blood donation requests.
-- Reduce the time needed to coordinate donations.
-- Protect donor privacy and personal information.
-- Encourage voluntary blood donation.
-
-## Key features (phase 1)
-
-- **Blood needs** published by verified institutions, with urgency levels: *Critical*, *Urgent*, *Planned*
-- **Smart matching and ranking** by blood-group compatibility, distance, availability, eligibility and urgency; notifications go only to relevant donors
-- **Donor offers** with one tap, an **Available Now** status, and a **waiting list**; if an accepted donor taps *Unable to Attend*, the next donor is notified automatically
-- **Blood group verification** through an uploaded donation card or lab result, reviewed by an authorised reviewer
-- **Preliminary eligibility questionnaire** (guidance only; final decisions stay with medical staff)
-- **QR check-in with consent-based data sharing**: the donor enters information once, and the institution views it only with time-limited consent
-- **Donation history and reminders** with the next estimated donation date
-- **Blood availability map** based on institution data, always showing the *last updated* time
-- **Notifications and SMS** for relevant needs
-- **AI chatbot** for general donation information from trusted sources
-- **Fraud prevention and audit logs**
-- **Arabic first**, with a right-to-left layout from the first screen (English optional)
-
-## User roles
-
-| Function | Donor | Hospital / Blood bank | Administrator |
-|---|---|---|---|
-| Publish blood needs | — | Own institution | Oversight |
-| Browse needs and offer to donate | ✓ | — | Oversight |
-| View offers and the waiting list | — | Own institution | Oversight |
-| Upload blood-group evidence | ✓ | — | Review (reviewer role) |
-| Share data through QR (with consent) | Own data | Only with consent | No health data by default |
-| Confirm donation completion | — | Authorised staff | Audit |
-| Update blood availability | — | Own institution | Audit |
-| View the availability map | ✓ | ✓ | ✓ |
-| Report suspicious activity | ✓ | ✓ | Review and action |
-
-Institutional accounts are verified by the administrator before they get institution permissions.
-
-Inside the system these map to five roles: **donor**, **institution staff**, **institution administrator**, **platform admin** and **reviewer** (reviews blood-group evidence). Platform admins have no default access to donor health data.
-
-## How it works
+## How it runs
 
 ```mermaid
 flowchart LR
-    A[Institution publishes a need] --> B[Faseelaty matches and ranks donors]
-    B --> C[Relevant donors are notified]
-    C --> D[Donor offers to donate]
-    D --> E{Units still needed?}
-    E -- Yes --> F[Offer accepted]
-    E -- No --> G[Waiting list]
-    F -- Unable to Attend --> G
-    G -- Next donor promoted --> F
-    F --> H[QR check-in with consent]
-    H --> I[Medical staff assess the donor]
-    I --> J[Institution confirms the donation]
-    J --> K[History, next eligible date and need status updated]
+    A[Donation logged] --> B[Unit tested and stored]
+    B --> C[Forecast updated]
+    C --> D[Allocation proposed]
+    D --> E{Coordinator approves?}
+    E -- Yes --> F[Shipment dispatched]
+    E -- No --> D
+    F --> G[Cold chain monitored]
+    G --> H[KPIs and audit recorded]
+    H -. outcomes and expiries become training data .-> C
 ```
-
-**Need statuses:** Open · Partially Fulfilled · Fulfilled · Cancelled · Expired
-**Offer statuses:** Offered · Accepted · Waitlisted · Declined · Withdrawn · Arrived · Completed · Expired
-
-An offer is accepted automatically while units are still needed; otherwise it joins the waiting list. *Unable to Attend* marks the offer **Withdrawn** and promotes the highest-ranked waitlisted donor. A QR scan alone never completes a donation: authorised staff confirm it.
 
 ## Architecture
 
-Faseelaty is a **modular monolith**: one backend codebase split into 15 modules, one PostgreSQL database, one background worker, and the client apps. Each module owns its tables and talks to other modules only through their service interfaces, so modules can be split into services later if needed.
+Five layers, with country settings kept to the side:
 
-| Layer | Components |
-|---|---|
-| Clients | React Native mobile app (donors and institution staff); React web dashboard (institution staff and admins) |
-| API | REST over HTTPS with JSON, versioned under `/v1`, documented with OpenAPI; authentication, role guard, institution scoping, validation, rate limiting |
-| Application | 15 backend modules (below) |
-| Async | Redis-backed job queue, background worker, scheduler |
-| Data | PostgreSQL with PostGIS, Redis, private object storage for documents |
-| External services | Push notifications, SMS gateway, maps, AI model API |
-| Cross-cutting | Security, audit logging, monitoring, CI/CD, backups |
+1. **Interfaces:** staff web, donor app, hospital web
+2. **API gateway:** authentication, role checks, audit
+3. **Six modules** (above), talking through events rather than calling each other directly, so a module can be added or changed without breaking the rest
+4. **Platform services:** ML platform, notifications, event bus
+5. **Data:** one shared relational model; three shared entities across all modules: Donor, BloodUnit and Request
 
-**Scheduled jobs:** expire *Available Now*, expire needs and offers past their deadline, flag stale blood availability, send donation reminders, expire QR codes and consents, and apply data-retention cleanup.
+**International by design.** Compatibility rules, shelf lives, temperature limits, calendars and languages live in a configurable *country pack*, not in code. The values shipped here are examples and need review by a transfusion specialist before any real use.
 
-## System modules
+## Data
 
-| # | Module | Responsibility |
+**The only real data source is the Hugging Face blood supply dataset**: three files (national blood centres, district hospital blood banks, rural hospital blood banks), 10,000 monthly rows each, 2021 to 2024, 149 facilities per file. It records, per facility, month, product and blood group: units collected, requested, crossmatched and transfused, TTI screening, units discarded and expired, stock on the survey day, shortages and their causes, crossmatch turnaround, transfusion reactions, and a cold-chain flag.
+
+It is a good picture of supply and shortage at facility level, but it has limits for the six modules:
+
+| Module | What the Hugging Face data gives | What is missing |
 |---|---|---|
-| 1 | Authentication | Registration, login, OTP verification, account recovery |
-| 2 | User Management | Profiles, account types, permissions |
-| 3 | Institution Management | Hospital and blood bank registration and verification |
-| 4 | Blood Need | Need creation, urgency, status updates, closure |
-| 5 | Donor Matching | Filtering and ranking donors and needs |
-| 6 | Offers and Waiting List | Offers, Available Now, waiting list, Unable to Attend |
-| 7 | Blood Group Verification | Document upload and review |
-| 8 | Eligibility Questionnaire | Preliminary information collection |
-| 9 | Donation History | Confirmed donations and reminders |
-| 10 | QR Code and Consent | Donor identification, consent records, check-in access |
-| 11 | Notifications | Push, in-app and SMS |
-| 12 | Blood Availability and Map | Locations, availability, last-updated tracking, directions |
-| 13 | AI Chatbot | General information from trusted sources |
-| 14 | Fraud Prevention | Reporting, investigation, monitoring |
-| 15 | Administration | Platform management, audit logs, analytics |
+| Donor Management | Units collected per facility and month | No individual donors, no donation dates, no return behaviour |
+| Inventory | Units discarded, expired and available on the survey day | No unit-level lifecycle, no expiry dates per unit |
+| Demand Forecasting | Units requested per month | Demand is almost flat across months, years and blood groups (about 250 units a month in every group), so there is no seasonality to learn, and it is monthly only |
+| Allocation | Shortage days and causes per facility | No individual requests, no unit-level stock, no transport times |
+| Tracking and Cold Chain | A `cold_chain_maintained` flag | No shipments, no temperature readings, no labelled faults |
+| Analytics | Facility-level KPIs | Nothing links donor, unit, order and shipment |
 
-## Data model (main entities)
+Because of this, the unit, order, shipment and temperature layers are **simulated** in this repository, with the structure and shares kept close to the real shape. The generator and its validation are in `generator/`.
 
-`Users` · `UserRoles` · `DonorProfiles` · `BloodGroups` · `BloodGroupVerifications` · `Institutions` · `InstitutionUsers` · `InstitutionVerifications` · `BloodNeeds` · `DonorOffers` · `DonorAvailability` · `EligibilityResponses` · `Donations` · `Notifications` · `QRCodeRecords` · `ConsentRecords` · `BloodAvailability` · `Reports` · `ChatSessions` · `AuditLogs`
+The simulated dataset has 16 linked tables:
 
-The schema has 20 main entities plus 4 supporting tables, with its rules enforced by the database itself.
-
-Main relationships: a user has one donor profile; institutions and users are linked many-to-many through `InstitutionUsers`; an institution has many blood needs; a blood need has many donor offers; an offer can have one QR code record, consent records and one donation.
-
-Key design rules:
-- A QR code holds only a random opaque token (stored hashed, tied to one offer, with an expiry), never personal or medical data.
-- At most one active offer per donor per need (partial unique index), and at most one donation per offer (unique constraint).
-- Offers and waiting-list promotions run inside database transactions with row locking, so simultaneous offers or withdrawals cannot over-fill a need or promote the same donor twice.
-- Blood-group compatibility comes from a `BloodCompatibility` lookup table, not hard-coded logic.
-- Consent is time-limited and linked to one offer, and every consent change and institution access is written to the append-only audit log in the same transaction as the action.
-- Every availability update stores who made it and when; all timestamps are stored in UTC and shown in Cairo time.
-
-## Tech stack
-
-| Part | Choice |
+| Table group | Size |
 |---|---|
-| Mobile app | **React Native + TypeScript (Expo)**: one code base for Android and iOS, with QR scanning and push notifications |
-| Web dashboard | **React + TypeScript** for institution staff and admins |
-| Backend | **Node.js + TypeScript (NestJS)** |
-| Database | **PostgreSQL + PostGIS** (distance queries, transactions, constraints) |
-| Data access | Prisma or Drizzle, plus raw SQL for geo queries and the waiting-list transaction |
-| Queue & cache | Redis + BullMQ |
-| File storage | Private S3-compatible bucket (documents are never public; short-lived signed URLs) |
-| Push notifications | Firebase Cloud Messaging |
-| Authentication | Short-lived JWT access token, rotating refresh token, SMS OTP; passwords hashed with argon2id |
-| Infrastructure | Docker, GitHub Actions, one cloud host, managed PostgreSQL with daily backups |
-| Monitoring | Structured logs, Sentry, health-check endpoint |
-| Still to decide | SMS gateway (Egyptian numbers), maps provider, hosting provider, chatbot source list |
+| Donors | 6,500 |
+| Donations | 20,141 |
+| Blood units | 24,659 |
+| Unit events | 131,515 |
+| Hospital orders | 5,814 |
+| Shipments | 5,377 |
+| Temperature readings | 55,008 |
+| Period | 851 days, 1 Jan 2023 to 30 Apr 2025, covering Ramadan three times |
 
-## Repository structure
+Tables: `compatibility`, `centres`, `hospitals`, `transport_times`, `donors`, `donations`, `donor_return_labels`, `blood_units`, `allocations_baseline`, `daily_stock`, `blood_orders`, `demand_daily`, `demand_spike_events`, `unit_events`, `shipments` and `temperature_readings`.
 
-```
-faseelaty/
-  apps/
-    api/        NestJS backend (15 modules)
-    worker/     queue consumers and scheduled jobs
-    mobile/     React Native (Expo) app
-    web/        React dashboard for institutions and admins
-  packages/
-    shared/     TypeScript types, validation schemas, constants
-  infra/        Docker Compose, deployment config
-  docs/         architecture, API reference, database design
-```
+### Why parts of it are simulated
+
+| Simulated on purpose | Module it protects |
+|---|---|
+| Components and expiry dates per unit | Inventory, Allocation |
+| Daily demand over 28 months, with Ramadan and weekday patterns | Demand Forecasting, Donor Management |
+| A 90-day return label (`returned_within_90d_of_eligibility`) | Donor Management |
+| Stock unbalanced across centres | Allocation, Inventory |
+| Labelled shipment faults | Tracking and Cold Chain |
+
+### Validation and baselines (simulated dataset)
+
+- 13 of 13 integrity checks pass: foreign keys resolve, allocations are blood-compatible, no unit is issued after expiry, events are in a valid order, stock never goes negative.
+- Baseline (single-centre FEFO) fill rate is about **84%**: red cells 88%, plasma 97%, platelets 43%. Rare groups get 53% to 65% by design, which gives Allocation room to improve.
+- A simple threshold detector for temperature faults is the reference for Tracking and Cold Chain to beat.
+
+### Limits
+
+- **The unit, order, shipment and temperature layers are simulated.** Results show that a module beats its baseline inside this simulated world, not that the same gain will occur in a real blood bank. Do not report accuracy from this data as clinical performance.
+- Shortages and faults were built in on purpose, so improvements are measured against baselines.
+- About 97% of demand series-days are zero. Use intermittent-demand methods or aggregate by group and week.
+- Platelet wastage (about 57%) is high by construction. Calibrate on real data before drawing conclusions.
+- Compatibility, shelf life and temperature limits are approximate and need specialist review.
+- The calendar is set for Egypt (Ramadan, Friday closure). Other countries need their own pack.
+
+## Evaluation
+
+Every KPI has a measurement and a baseline: prediction quality (PR-AUC and calibration for the return model, rolling-origin validation for forecasts), operations (fill rate, wastage, time to allocate) and optimisation (against FIFO, FEFO, nearest and manual allocation), tested in simulated stress scenarios such as seasonal drops and emergency surges.
+
+## Safety and ethics
+
+- **A person decides.** The system recommends; a coordinator approves. Nothing is issued without a human in the loop.
+- Medical decisions (eligibility, compatibility, testing) stay with qualified staff.
+- Donor contact only with consent. A QR code carries a random ID, never personal or medical data.
+- A self-entered blood group is never used for matching until verified.
+- The prototype uses simulated data only, with pseudonymised donor codes.
 
 ## Getting started
 
-> Setup instructions will be added as the prototype is built.
+Generate the dataset (Python 3 with `numpy` and `pandas`):
 
-Locally, Docker Compose runs the API, worker, PostgreSQL and Redis. Secrets live in environment variables and are never committed to the repository.
+```bash
+pip install numpy pandas
+OUT=./data python make_bloodlink_data.py     # seed 42, writes the 16 tables as CSV
+```
 
-## Privacy, safety and constraints
+Optional settings: `SEED`, `NDONORS` (default 6500), `ORDERS_PER_DAY` (default 7.0).
 
-- **Medical decisions** (eligibility, testing, collection, storage) stay with the institution's qualified staff.
-- **Voluntary donation only**: no payment for blood, in line with Egypt's 1999 ban on paid donors [[17]](#references).
-- **Institution features** stay locked until the institution is verified.
-- **Access control in three layers**: valid login, role, and institution scope (staff only ever see their own institution's data).
-- **Data protection**: TLS for all traffic, encryption at rest, rate limits on login, OTP, offers and reports, and a cap on SMS per donor.
-- **Privacy**: no health details in SMS or lock-screen notifications; *Available Now* stores only an approximate area, never live location; questionnaire answers and chat sessions are deleted or anonymised under a retention policy.
-- **AI chatbot**: called only from the backend, answers only from curated trusted sources, never diagnoses or makes eligibility decisions, and no personal health data is sent to the model.
-- **Real-world use** requires approval from health institutions and authorities, and compliance with Egypt's Personal Data Protection Law (Law 151 of 2020).
+To check the output, run `python validate.py`. It reads from the path set in the variable `O` at the top of the file, so point that at your output folder first. It writes `validation_report.md`.
+
+## Planned repository structure
+
+```
+drop-4-life/
+  generator/    make_bloodlink_data.py, validate.py
+  data/         generated CSV tables and the validation report
+  docs/         proposal, architecture, slides
+  design/       UI screens (web dashboard and mobile app)
+  notebooks/    baselines and model experiments
+```
 
 ## Roadmap
 
-- **Done:** requirements, system architecture, database schema with demo data
-- **Prototype build order:**
-  - **A. Foundation:** repository, CI, database schema, authentication, users, roles, institutions and verification
-  - **B. Core loop:** blood needs, matching, offers, Available Now, waiting list, notifications
-  - **C. Check-in:** QR, consent, audit log, donation confirmation, history, reminders
-  - **D. Visibility:** blood availability map, admin dashboard, statistics
-  - **E. Extras:** blood-group verification polish, chatbot, fraud reports, hardening
-- **Also next:** validate assumptions with a survey (50–100 respondents) and coordinate with a pilot hospital
-- **Phase 2 — patient requests:** patient and family accounts, hospital-confirmed requests linked to the donor network, request tracking and request QR codes (a confirmed patient request becomes a blood need, so it reuses the same matching and offer pipeline)
-- **Later:** demand prediction, integration with approved hospital and blood-bank systems, appointment scheduling, more languages, accessibility improvements
-
-## Project scope
-
-This repository currently holds the project documentation and related materials. The database schema has been built and tested and will be added here; the mobile app, web dashboard and backend will be added as the prototype is built.
-
-## Documentation
-
-- Full project documentation (market research, SWOT, detailed functional and non-functional requirements, references): [`docs/HAYAH_Documentation.docx`](docs/HAYAH_Documentation.docx)
-- System architecture (stack, modules and endpoints, security, critical flows, data design, build order): [`docs/HAYAH_System_Architecture.pdf`](docs/HAYAH_System_Architecture.pdf)
+1. Forecasting baselines on `demand_daily` (seasonal naive, Croston, LightGBM)
+2. Load the tables into PostgreSQL with keys and indexes
+3. Allocation: MILP against FIFO, FEFO, nearest and manual baselines
+4. Cold-chain anomaly detection against the threshold baseline
+5. Donor return model: logistic regression, then gradient boosting
+6. Dashboard with KPIs and the decision log
+7. Pilot with a real blood bank, with ethics approval, to confirm results on real data
 
 ## Team
 
 **Prepared by:** Mariam Radwan · Yasmen Ahmed · Habiba Mohamed · Ola Ahmed · Salma Khaled · Mohamed Sherif
-**Supervised by:** Dr. Islam Tharwat · Eng. Ismail Ahmed
-Computer Science — Graduation Project 1, Nile University
-
-## References
-
-Selected sources (the full list of 18 references is in the documentation):
-
-- [10] Egypt Telegraph — Needs exceed 1.6 million blood units annually (Arabic): https://www.egypttelegraph.com/article/240540/
-- [11] Youm7 (10 Jul 2026) — National blood transfusion services, first half of 2026 (Arabic): https://www.youm7.com/7477055
-- [14] LG Egypt × Misr El-Kheir — Blood donation initiative (Arabic): https://www.lg.com/eg_ar/lg-story/news/LG-Blood-Donation-with-Mirs-El-Kheir-Foundation
-- [16] Ahram Online (2 Jul 2026) — Guinness World Record for blood donor registrations in 12 hours: https://english.ahram.org.eg/News/572087.aspx
-- [17] Mada Masr via Worldcrunch — Why blood donation is in such short supply in Egypt: https://worldcrunch.com/tech-science/why-blood-donation-is-in-such-short-supply-in-egypt/
+**Supervised by:** Dr. Mai Mohamed · Eng. Ismail Ahmed
+Computer Science, Graduation Project 1, Nile University
